@@ -2679,11 +2679,22 @@ class TestSummaryJellyfinLatest(unittest.TestCase):
                 "Type": "Movie",
                 "ProductionYear": 2025,
                 "SeriesName": None,
+                "Played": False,
+                "UserData.PlayCount": 0,
                 "RunTimeTicks": None,
                 "PremiereDate": None,
                 "Genres": None,
             },
         )
+
+    def test_latest_missing_user_data_defaults_played_false_and_count_zero(
+        self,
+    ) -> None:
+        rendered = _SUMMARY_RENDERERS[("jellyfin", "latest")](
+            [{"Name": "Foo", "Type": "Episode"}]
+        )
+        self.assertIs(rendered[0]["Played"], False)
+        self.assertEqual(rendered[0]["UserData.PlayCount"], 0)
 
     def test_latest_drops_date_created(self) -> None:
         # Regression for ``jellyfin-latest-favorites-summary-fields``:

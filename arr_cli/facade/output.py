@@ -1096,6 +1096,14 @@ def _summary_jellyfin_latest(payload: Any) -> list[dict[str, Any]]:
     full item via ``jellyfin item <id>`` (chainable from
     ``--verbose`` or the new ``Id`` column on `favorites`); the
     slim DTO the summary renders from does not carry it.
+
+    Although ``DateCreated`` is absent, the slim DTO does populate the
+    ``UserData`` envelope, so the played state and play count are
+    projected under the short ``Played`` key and the
+    ``UserData.PlayCount`` key (the name already published by
+    ``jellyfin resume``). This lets a re-added or already-watched item
+    be told apart from a newly added, unwatched one, matching the
+    ``jellyfin recent`` summary.
     """
     if not isinstance(payload, list):
         return []
@@ -1105,6 +1113,10 @@ def _summary_jellyfin_latest(payload: Any) -> list[dict[str, Any]]:
             "Type": _safe_get(item, "Type", default=None),
             "ProductionYear": _safe_get(item, "ProductionYear", default=0),
             "SeriesName": _safe_get(item, "SeriesName", default=None),
+            "Played": _safe_get(item, "UserData", "Played", default=False),
+            "UserData.PlayCount": _safe_get(
+                item, "UserData", "PlayCount", default=0
+            ),
             "RunTimeTicks": _format_runtime_minutes(
                 item.get("RunTimeTicks")
             ),
