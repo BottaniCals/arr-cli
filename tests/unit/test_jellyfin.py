@@ -47,6 +47,7 @@ from arr_cli.facade.errors import (  # noqa: E402
     ConfigError,
     HttpError,
 )
+from arr_cli.facade.output import _SUMMARY_RENDERERS  # noqa: E402
 from arr_cli.jellyfin import (  # noqa: E402
     SERVICE_NAME,
     build_jellyfin_parser,
@@ -1007,12 +1008,22 @@ class TestHumanModeColumnsPerCommand(unittest.TestCase):
         for token in (
             "Name",
             "Type",
+            "Played",
+            "UserData.PlayCount",
             "UserData.LastPlayedDate",
             "PercentPlayed",
         ):
             self.assertIn(token, columns, msg=(
                 f"jellyfin recent columns missing {token!r}; "
                 f"got columns={columns!r}"
+            ))
+        row = _SUMMARY_RENDERERS[("jellyfin", "recent")](
+            [{"Name": "Foo", "Type": "Movie"}]
+        )[0]
+        for token in ("Played", "UserData.PlayCount"):
+            self.assertIn(token, row, msg=(
+                f"jellyfin recent summary row missing flat key {token!r}; "
+                f"got row={row!r}"
             ))
 
     def test_nextup_columns_include_new_fields(self) -> None:
@@ -1042,6 +1053,8 @@ class TestHumanModeColumnsPerCommand(unittest.TestCase):
             "Type",
             "ProductionYear",
             "SeriesName",
+            "Played",
+            "UserData.PlayCount",
             "RunTimeTicks",
             "PremiereDate",
             "Genres",
@@ -1049,6 +1062,14 @@ class TestHumanModeColumnsPerCommand(unittest.TestCase):
             self.assertIn(token, columns, msg=(
                 f"jellyfin latest columns missing {token!r}; "
                 f"got columns={columns!r}"
+            ))
+        row = _SUMMARY_RENDERERS[("jellyfin", "latest")](
+            [{"Name": "Foo", "Type": "Episode"}]
+        )[0]
+        for token in ("Played", "UserData.PlayCount"):
+            self.assertIn(token, row, msg=(
+                f"jellyfin latest summary row missing flat key {token!r}; "
+                f"got row={row!r}"
             ))
 
     def test_favorites_columns_include_new_fields(self) -> None:

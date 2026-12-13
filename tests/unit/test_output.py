@@ -6680,6 +6680,8 @@ def _synthetic_payload(svc: str, cmd: str) -> Any:
                 "ProductionYear": 2024,
                 "SeriesName": "Bar",
                 "UserData": {
+                    "Played": True,
+                    "PlayCount": 3,
                     "LastPlayedDate": "2024-01-01T00:00:00Z",
                     "PlayedPercentage": 50,
                 },
@@ -6716,6 +6718,7 @@ def _synthetic_payload(svc: str, cmd: str) -> Any:
                 "Type": "Movie",
                 "ProductionYear": 2025,
                 "SeriesName": "Bar",
+                "UserData": {"Played": True, "PlayCount": 2},
                 "RunTimeTicks": 63_000_000_000,
                 "PremiereDate": "2024-12-01T00:00:00Z",
                 "Genres": ["Action", "Drama"],
