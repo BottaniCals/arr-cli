@@ -944,6 +944,16 @@ def _summary_jellyfin_recent(payload: Any) -> list[dict[str, Any]]:
     (the ``--human`` width budget truncates the 25-char header to
     ``UserData.PlayedPerc…``). The shorter ``PercentPlayed`` key
     (13 chars) renders in full inside the same budget.
+
+    The played state and play count are projected from the upstream
+    ``UserData`` envelope under the short ``Played`` key and the
+    ``UserData.PlayCount`` key (the name already published by
+    ``jellyfin resume``). Jellyfin clears ``PlayedPercentage`` and
+    resets ``PlaybackPositionTicks`` once an item is finished, so
+    ``PercentPlayed`` alone reads ``0.0%`` for both a finished item and
+    an untouched one; ``Played`` / ``UserData.PlayCount`` are what let a
+    caller tell the two apart. ``PercentPlayed`` is retained unchanged
+    so existing consumers keep the rounded progress cell.
     """
     payload = _unwrap_envelope(payload)
     if not isinstance(payload, list):
@@ -955,6 +965,10 @@ def _summary_jellyfin_recent(payload: Any) -> list[dict[str, Any]]:
             "Type": _safe_get(item, "Type", default=None),
             "ProductionYear": _safe_get(item, "ProductionYear", default=0),
             "SeriesName": _safe_get(item, "SeriesName", default=None),
+            "Played": _safe_get(item, "UserData", "Played", default=False),
+            "UserData.PlayCount": _safe_get(
+                item, "UserData", "PlayCount", default=0
+            ),
             "UserData.LastPlayedDate": _safe_get(
                 item, "UserData", "LastPlayedDate", default=None
             ),

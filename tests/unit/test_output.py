@@ -1760,10 +1760,63 @@ class TestSummaryJellyfinRecent(unittest.TestCase):
                 "Type": "Movie",
                 "ProductionYear": 2024,
                 "SeriesName": None,
+                "Played": False,
+                "UserData.PlayCount": 0,
                 "UserData.LastPlayedDate": "2024-01-01",
                 "PercentPlayed": "0.0%",
             },
         )
+
+    def test_recent_finished_row_is_distinct_from_unplayed(self) -> None:
+        # Jellyfin clears ``PlayedPercentage`` and ``PlaybackPositionTicks``
+        # once an item is finished, so ``PercentPlayed`` reads ``0.0%``
+        # for both a finished and an untouched row. ``Played`` and
+        # ``UserData.PlayCount`` are what tell them apart.
+        finished = [
+            {
+                "Name": "Finished",
+                "Type": "Movie",
+                "ProductionYear": 2025,
+                "SeriesName": None,
+                "UserData": {
+                    "Played": True,
+                    "PlayCount": 3,
+                    "PlaybackPositionTicks": 0,
+                    "PlayedPercentage": None,
+                },
+            }
+        ]
+        untouched = [
+            {
+                "Name": "Untouched",
+                "Type": "Movie",
+                "ProductionYear": 2025,
+                "SeriesName": None,
+                "UserData": {
+                    "Played": False,
+                    "PlayCount": 0,
+                    "PlaybackPositionTicks": 0,
+                    "PlayedPercentage": None,
+                },
+            }
+        ]
+        finished_row = _SUMMARY_RENDERERS[("jellyfin", "recent")](finished)[0]
+        untouched_row = _SUMMARY_RENDERERS[("jellyfin", "recent")](untouched)[0]
+        self.assertTrue(finished_row["Played"])
+        self.assertEqual(finished_row["UserData.PlayCount"], 3)
+        self.assertEqual(finished_row["PercentPlayed"], "0.0%")
+        self.assertFalse(untouched_row["Played"])
+        self.assertEqual(untouched_row["UserData.PlayCount"], 0)
+        self.assertEqual(untouched_row["PercentPlayed"], "0.0%")
+
+    def test_recent_missing_user_data_defaults_played_false_and_count_zero(
+        self,
+    ) -> None:
+        rendered = _SUMMARY_RENDERERS[("jellyfin", "recent")](
+            [{"Name": "Foo", "Type": "Movie", "ProductionYear": 2020}]
+        )
+        self.assertIs(rendered[0]["Played"], False)
+        self.assertEqual(rendered[0]["UserData.PlayCount"], 0)
 
     def test_recent_played_percentage_is_rounded(self) -> None:
         # The raw upstream float (63.78841043647125) used to be
@@ -5905,6 +5958,8 @@ class TestSummaryEnvelopeUnwrapping(unittest.TestCase):
                     "Type": "Movie",
                     "ProductionYear": 2024,
                     "SeriesName": None,
+                    "Played": False,
+                    "UserData.PlayCount": 0,
                     "UserData.LastPlayedDate": "2024-01-01",
                     "PercentPlayed": "0.0%",
                 }
@@ -6068,6 +6123,8 @@ class TestSummaryEnvelopeRegression(unittest.TestCase):
                 "Type": "Movie",
                 "ProductionYear": 2024,
                 "SeriesName": None,
+                "Played": False,
+                "UserData.PlayCount": 0,
                 "UserData.LastPlayedDate": "2024-01-01",
                 "PercentPlayed": "0.0%",
             },
