@@ -7,6 +7,17 @@ within the pre-1.0 contract documented in `README.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `jellyfin recent` and `jellyfin latest` now include a `Played` boolean
+  and a `UserData.PlayCount` integer in their default summaries, both
+  sourced from the upstream `UserData` envelope. Jellyfin clears playback
+  progress on finished items, so `PercentPlayed` reads `0.0%` for both a
+  finished and an untouched item; `Played` / `UserData.PlayCount` let a
+  consumer tell the two apart. Missing or null `UserData` degrades to
+  `Played: false` and `UserData.PlayCount: 0`. The `--human` tables for
+  both commands gain the matching columns. `jellyfin resume` is unchanged.
+
 ## [0.1.1] - 2026-10-27
 
 ### Added

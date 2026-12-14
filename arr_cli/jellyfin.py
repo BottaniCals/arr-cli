@@ -250,16 +250,21 @@ def cmd_recent(args: argparse.Namespace, cfg: ServiceConfig) -> int:
     # ``_summary_jellyfin_recent``: the renderer flattens
     # ``UserData.LastPlayedDate`` as a top-level key with ``.`` so
     # the human renderer resolves it via dot-path traversal in
-    # ``_row_from_mapping``. ``PercentPlayed`` is the short key
+    # ``_row_from_mapping``. ``Played`` and ``UserData.PlayCount``
+    # come from the upstream ``UserData`` envelope and let a finished
+    # item be told apart from an untouched one (both read
+    # ``PercentPlayed`` ``"0.0%"``). ``PercentPlayed`` is the short key
     # the renderer publishes for the rounded playback percentage
     # (``"63.8%"``) -- the longer historical
     # ``UserData.PlayedPercentage`` token truncates under the
-    # 6-column width budget.
+    # 8-column width budget.
     columns = [
         "Name",
         "Type",
         "ProductionYear",
         "SeriesName",
+        "Played",
+        "UserData.PlayCount",
         "UserData.LastPlayedDate",
         "PercentPlayed",
     ]
@@ -315,14 +320,17 @@ def cmd_latest(args: argparse.Namespace, cfg: ServiceConfig) -> int:
     # ``_summary_jellyfin_latest``: the slim DTO returned by
     # ``/Users/{user_id}/Items/Latest`` does not populate
     # ``DateCreated`` on the operator's instance, so the curated
-    # summary intentionally drops it. ``DateCreated`` remains
-    # available via ``jellyfin item <id>`` (chainable from
-    # ``--verbose``).
+    # summary intentionally drops it. It does populate ``UserData``,
+    # so ``Played`` and ``UserData.PlayCount`` are included, matching
+    # ``jellyfin recent``. ``DateCreated`` remains available via
+    # ``jellyfin item <id>`` (chainable from ``--verbose``).
     columns = [
         "Name",
         "Type",
         "ProductionYear",
         "SeriesName",
+        "Played",
+        "UserData.PlayCount",
         "RunTimeTicks",
         "PremiereDate",
         "Genres",
