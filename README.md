@@ -288,6 +288,13 @@ pytest tests/integration/ --run-integration
 make integration-test
 ```
 
+The opt-in integration suite includes a live `--human` header check for
+`jellyfin recent`, `latest`, and `resume`: with `COLUMNS=120` it asserts
+each header row has no `…` and every rendered line is at most 120
+characters, and that the non-human JSON summary keeps its dot-path keys.
+It uses the same opt-in invocation and `ARR_LIVE_*` exports above and is
+not part of `make ci`.
+
 Universal flags (every CLI):
 
 | Flag                     | Description                                                                                                   |
