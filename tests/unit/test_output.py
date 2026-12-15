@@ -50,7 +50,10 @@ from arr_cli.facade.output import (  # noqa: E402 - sys.path tweak above
     resolve_width,
     summarize,
     _column_widths,
+    _display_header,
+    _display_headers,
     _format_runtime_minutes,
+    _HEADER_ALIASES,
     _safe_get,
     _SUMMARY_RENDERERS,
     _truncate,
@@ -7289,6 +7292,93 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
         if isinstance(current, (int, float, str)):
             return str(current)
         return None
+
+
+class TestDisplayHeaderAliases(unittest.TestCase):
+    """Display aliases shorten --human headers without changing JSON."""
+
+    EXPECTED_ALIASES = {
+        "UserData.PlayCount": "PlayCount",
+        "UserData.LastPlayedDate": "LastPlayed",
+        "UserData.PlaybackPositionTicks": "Position",
+        "ProductionYear": "Year",
+    }
+
+    def test_alias_table_is_the_four_curated_entries(self) -> None:
+        self.assertEqual(_HEADER_ALIASES, self.EXPECTED_ALIASES)
+
+    def test_display_header_passthrough_for_unknown_tokens(self) -> None:
+        for token in (
+            "Name",
+            "collection.title",
+            "series.title",
+            "episode.title",
+        ):
+            with self.subTest(token=token):
+                self.assertEqual(_display_header(token), token)
+                self.assertEqual(_display_headers([token]), [token])
+
+    def test_alias_values_are_safe_labels(self) -> None:
+        for token, alias in _HEADER_ALIASES.items():
+            with self.subTest(token=token):
+                self.assertTrue(alias)
+                self.assertNotIn("…", alias)
+                self.assertLessEqual(len(alias), len(token))
+        self.assertEqual(
+            len(set(_HEADER_ALIASES.values())),
+            len(_HEADER_ALIASES),
+            msg=f"duplicate alias labels in {_HEADER_ALIASES!r}",
+        )
+
+    def test_display_headers_returns_a_new_list(self) -> None:
+        columns = ["Name", "ProductionYear"]
+        headers = _display_headers(columns)
+        self.assertEqual(headers, ["Name", "Year"])
+        self.assertIsNot(headers, columns)
+        self.assertEqual(columns, ["Name", "ProductionYear"])
+
+    def test_alias_keys_all_appear_in_registered_columns(self) -> None:
+        seen: set[str] = set()
+        for svc, cmd in _SUMMARY_RENDERERS.keys():
+            seen.update(_columns_for(svc, cmd))
+        for token in _HEADER_ALIASES:
+            self.assertIn(
+                token,
+                seen,
+                msg=(
+                    f"alias key {token!r} does not appear in any "
+                    "registered column set"
+                ),
+            )
+
+    def test_every_registered_column_set_has_safe_unique_labels(self) -> None:
+        for svc, cmd in _SUMMARY_RENDERERS.keys():
+            with self.subTest(svc=svc, cmd=cmd):
+                columns = _columns_for(svc, cmd)
+                labels = _display_headers(columns)
+                self.assertEqual(len(labels), len(columns))
+                for label in labels:
+                    self.assertTrue(label)
+                    self.assertNotIn("…", label)
+                self.assertEqual(
+                    len(set(labels)),
+                    len(labels),
+                    msg=(
+                        f"({svc}, {cmd}): duplicate display labels "
+                        f"{labels!r} for columns {columns!r}"
+                    ),
+                )
+                for column, label in zip(columns, labels):
+                    if column != label:
+                        self.assertNotIn(
+                            label,
+                            columns,
+                            msg=(
+                                f"({svc}, {cmd}): alias {label!r} for "
+                                f"{column!r} collides with a verbatim "
+                                f"token in columns {columns!r}"
+                            ),
+                        )
 
 
 # Backfill the rationale comment on ``TestDotPathTraversal`` so the
