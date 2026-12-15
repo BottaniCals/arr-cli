@@ -139,6 +139,12 @@ All commands are HTTP `GET`. Search terms, ids, dates, and tmdb ids are
 percent-encoded by the facade; the tables below show the canonical path
 shape (decoded).
 
+`--human` tables use short display labels for long summary keys
+(`UserData.PlayCount` → `PlayCount`, `UserData.LastPlayedDate` →
+`LastPlayed`, `UserData.PlaybackPositionTicks` → `Position`,
+`ProductionYear` → `Year`) so header rows fit the 120-column budget.
+The JSON summary keys remain unchanged; header labels are display-only.
+
 ### 4.1 Jellyfin (`jellyfin` — 8 commands)
 
 | Command                   | HTTP | Path                                                                                       | Notes                                                                                                                                                                                                                                                                                                           |
