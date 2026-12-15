@@ -937,13 +937,14 @@ class TestHumanMode(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Per-handler column assertions (jellyfin-human-fields plan task 6.3).
+# Per-handler column assertions.
 #
-# Each handler is invoked with ``--human``, stdout is captured, and
-# the rendered header line MUST contain every new column token and
-# MUST NOT contain any column that has been removed (per US-7 for
-# ``search``). One assertion per affected command so a regression
-# trips the right test.
+# Each handler is invoked with ``--human`` and the emitted ``columns``
+# literal is captured. These tests pin the handler's ``columns``
+# literal (the contract between handler and renderer); rendered
+# ``--human`` headers may use display aliases from the output facade.
+# One assertion per affected command so a regression trips the right
+# test.
 # ---------------------------------------------------------------------------
 
 

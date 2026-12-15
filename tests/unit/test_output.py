@@ -29,6 +29,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import unittest
 from collections.abc import Mapping, Sequence
@@ -7438,6 +7439,141 @@ class TestHumanDisplayHeaderRendering(unittest.TestCase):
         raw_header_width = len("UserData.LastPlayedDate")
         self.assertLess(len(lines[0]), raw_header_width)
         self.assertLess(len(lines[2]), raw_header_width)
+
+
+class TestJellyfinPlaybackTables120Columns(unittest.TestCase):
+    """jellyfin recent/latest/resume --human headers fit 120 columns."""
+
+    COMMANDS: dict[str, tuple[str, ...]] = {
+        "recent": ("PlayCount", "LastPlayed", "Year"),
+        "latest": ("PlayCount", "Year"),
+        "resume": ("Position", "PlayCount", "Year"),
+    }
+
+    LONG_NAME = (
+        "A Very Long Movie Title That Exceeds The Per Column Budget By Far"
+    )
+    LONG_SERIES = (
+        "A Very Long Series Name That Exceeds The Per Column Budget"
+    )
+    LONG_GENRES = [
+        "Action",
+        "Adventure",
+        "Animation",
+        "Biography",
+        "Comedy",
+        "Crime",
+        "Documentary",
+    ]
+
+    @staticmethod
+    def _render(command: str, payload: Any) -> str:
+        summary = _SUMMARY_RENDERERS[("jellyfin", command)](payload)
+        columns = _columns_for("jellyfin", command)
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            return human(summary, columns=columns, max_width=120)
+
+    @staticmethod
+    def _header_cells(header_line: str) -> list[str]:
+        return re.split(r"\s{2,}", header_line.strip())
+
+    def _assert_table_fits(
+        self,
+        command: str,
+        rendered: str,
+        expected_labels: tuple[str, ...],
+    ) -> None:
+        lines = rendered.splitlines()
+        header = lines[0]
+        self.assertNotIn("…", header)
+        for label in expected_labels:
+            self.assertIn(label, header)
+        cells = self._header_cells(header)
+        self.assertEqual(
+            len(cells),
+            len(_columns_for("jellyfin", command)),
+            msg=f"{command}: header cells {cells!r} do not match columns",
+        )
+        self.assertEqual(
+            len(cells),
+            len(set(cells)),
+            msg=f"{command}: duplicate header cells {cells!r}",
+        )
+        for line in lines:
+            self.assertLessEqual(
+                len(line),
+                120,
+                msg=f"{command}: line exceeds 120 chars: {line!r}",
+            )
+
+    def test_synthetic_tables_fit_120_columns(self) -> None:
+        for command, expected_labels in self.COMMANDS.items():
+            with self.subTest(command=command):
+                rendered = self._render(
+                    command, _synthetic_payload("jellyfin", command)
+                )
+                self._assert_table_fits(command, rendered, expected_labels)
+
+    def _long_payload(self, command: str) -> Any:
+        if command == "recent":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Movie",
+                    "ProductionYear": 2024,
+                    "SeriesName": self.LONG_SERIES,
+                    "UserData": {
+                        "Played": True,
+                        "PlayCount": 3,
+                        "LastPlayedDate": "2024-01-01T00:00:00Z",
+                        "PlayedPercentage": 50,
+                    },
+                }
+            ]
+        if command == "latest":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Movie",
+                    "ProductionYear": 2025,
+                    "SeriesName": self.LONG_SERIES,
+                    "UserData": {"Played": True, "PlayCount": 2},
+                    "RunTimeTicks": 63_000_000_000,
+                    "PremiereDate": "2024-12-01T00:00:00Z",
+                    "Genres": self.LONG_GENRES,
+                }
+            ]
+        if command == "resume":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Episode",
+                    "ProductionYear": 2020,
+                    "SeriesName": self.LONG_SERIES,
+                    "RunTimeTicks": 42_000_000_000,
+                    "UserData": {
+                        "PlaybackPositionTicks": 12345,
+                        "PlayCount": 2,
+                        "PlayedPercentage": 25,
+                    },
+                }
+            ]
+        raise AssertionError(f"unexpected command {command!r}")
+
+    def test_long_value_tables_fit_120_columns(self) -> None:
+        for command, expected_labels in self.COMMANDS.items():
+            with self.subTest(command=command):
+                rendered = self._render(command, self._long_payload(command))
+                self._assert_table_fits(command, rendered, expected_labels)
+                data_blob = "\n".join(rendered.splitlines()[2:])
+                self.assertIn(
+                    "…",
+                    data_blob,
+                    msg=(
+                        f"{command}: long values were not truncated; "
+                        "the variant did not reach the per-column width"
+                    ),
+                )
 
 
 # Backfill the rationale comment on ``TestDotPathTraversal`` so the
