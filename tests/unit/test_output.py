@@ -53,6 +53,7 @@ from arr_cli.facade.output import (  # noqa: E402 - sys.path tweak above
     _column_widths,
     _display_header,
     _display_headers,
+    _format_row,
     _format_runtime_minutes,
     _HEADER_ALIASES,
     _safe_get,
@@ -7574,6 +7575,164 @@ class TestJellyfinPlaybackTables120Columns(unittest.TestCase):
                         "the variant did not reach the per-column width"
                     ),
                 )
+
+
+class TestJsonSummaryContract(unittest.TestCase):
+    """Display aliases never change JSON summary keys or values."""
+
+    EXPECTED_COMMAND_KEYS: dict[str, tuple[str, ...]] = {
+        "recent": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "Played",
+            "UserData.PlayCount",
+            "UserData.LastPlayedDate",
+            "PercentPlayed",
+        ),
+        "latest": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "Played",
+            "UserData.PlayCount",
+            "RunTimeTicks",
+            "PremiereDate",
+            "Genres",
+        ),
+        "resume": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "UserData.PlaybackPositionTicks",
+            "UserData.PlayCount",
+            "PercentPlayed",
+            "RunTimeTicks",
+        ),
+    }
+
+    def test_summary_keys_are_unchanged(self) -> None:
+        for command, expected_keys in self.EXPECTED_COMMAND_KEYS.items():
+            with self.subTest(command=command):
+                summary = _SUMMARY_RENDERERS[("jellyfin", command)](
+                    _synthetic_payload("jellyfin", command)
+                )
+                self.assertIsInstance(summary, list)
+                self.assertTrue(summary)
+                self.assertEqual(tuple(summary[0].keys()), expected_keys)
+
+    def test_dot_path_keys_present_on_every_row(self) -> None:
+        expected_by_command: dict[str, set[str]] = {
+            "recent": {
+                "UserData.PlayCount",
+                "UserData.LastPlayedDate",
+            },
+            "latest": {"UserData.PlayCount"},
+            "resume": {
+                "UserData.PlaybackPositionTicks",
+                "UserData.PlayCount",
+            },
+        }
+        for command, keys in expected_by_command.items():
+            with self.subTest(command=command):
+                summary = summarize(
+                    "jellyfin",
+                    command,
+                    _synthetic_payload("jellyfin", command),
+                )
+                self.assertIsInstance(summary, list)
+                self.assertTrue(summary)
+                for row in summary:
+                    for key in keys:
+                        self.assertIn(key, row)
+
+    def test_emit_non_human_matches_summarize_json_shape(self) -> None:
+        for command in self.EXPECTED_COMMAND_KEYS:
+            with self.subTest(command=command):
+                payload = _synthetic_payload("jellyfin", command)
+                expected = (
+                    json.dumps(
+                        summarize("jellyfin", command, payload),
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                out = _capture_stdout(
+                    emit,
+                    payload,
+                    human_mode=False,
+                    service="jellyfin",
+                    command=command,
+                )
+                self.assertEqual(out, expected)
+
+    def test_human_verbose_aliases_headers_but_keeps_verbatim_data(
+        self,
+    ) -> None:
+        payload = [
+            {
+                "ProductionYear": 1999,
+                "UserData": {"PlayCount": 5},
+            }
+        ]
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            out = _capture_stdout(
+                emit,
+                payload,
+                human_mode=True,
+                verbose_mode=True,
+                service="jellyfin",
+                command="recent",
+                columns=["ProductionYear", "UserData.PlayCount"],
+            )
+        lines = out.splitlines()
+        self.assertIn("Year", lines[0])
+        self.assertIn("PlayCount", lines[0])
+        self.assertNotIn("ProductionYear", lines[0])
+        self.assertNotIn("UserData.PlayCount", lines[0])
+        self.assertIn("1999", lines[2])
+        self.assertIn("5", lines[2])
+
+
+class TestNonAliasedTablesUnaffected(unittest.TestCase):
+    """Non-aliased header tokens and column widths are unchanged."""
+
+    def test_radarr_and_sonarr_dot_tokens_render_verbatim(self) -> None:
+        columns = ["collection.title", "series.title", "episode.title"]
+        row = ["Collection", "Series", "Episode"]
+        payload = [
+            {
+                "collection": {"title": "Collection"},
+                "series": {"title": "Series"},
+                "episode": {"title": "Episode"},
+            }
+        ]
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(payload, columns=columns)
+        self.assertEqual(_display_headers(columns), columns)
+        widths = _column_widths(columns, [row], budget=120)
+        header = rendered.splitlines()[0]
+        self.assertEqual(header, _format_row(columns, widths))
+        for token in columns:
+            self.assertIn(token, header)
+
+    def test_display_headers_never_allocate_wider_columns(self) -> None:
+        sample_rows = (
+            ["x"],
+            ["2024-01-01T00:00:00Z"],
+            ["a" * 200],
+        )
+        for token in _HEADER_ALIASES:
+            for cells in sample_rows:
+                with self.subTest(token=token, cell=cells):
+                    raw = _column_widths([token], [cells], budget=120)
+                    display = _column_widths(
+                        _display_headers([token]), [cells], budget=120
+                    )
+                    self.assertLessEqual(display[0], raw[0])
 
 
 # Backfill the rationale comment on ``TestDotPathTraversal`` so the
