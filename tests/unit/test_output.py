@@ -955,13 +955,25 @@ class TestEmitHumanSummarizeRoute(unittest.TestCase):
             ),
         )
         self.assertIn(
+            "Year",
+            out.splitlines()[0],
+            msg=(
+                f"jellyfin --human search header {out.splitlines()[0]!r} "
+                "missing the 'Year' column"
+            ),
+        )
+        self.assertNotIn(
             "ProductionYear",
             out.splitlines()[0],
             msg=(
                 f"jellyfin --human search header {out.splitlines()[0]!r} "
-                "missing the 'ProductionYear' column"
+                "still shows the raw 'ProductionYear' token"
             ),
         )
+        summary = summarize("jellyfin", "search", payload)
+        self.assertIsInstance(summary, list)
+        self.assertTrue(summary)
+        self.assertIn("ProductionYear", summary[0])
         # The envelope collapse markers must NOT appear -- if
         # either leaks into the rendered output, the envelope is
         # being routed through ``_render_object()`` instead of the
@@ -7142,6 +7154,10 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
     block must be a substring of (or equal to) a top-level key OR a
     dot-joined nested-dict key in the summary shape — so future drift
     trips the test (REQ-18 AC2, AC7, AC8).
+
+    Column widths are allocated from the display header labels
+    (via ``_display_headers``) to mirror the renderer's aliased
+    header row.
     """
 
     def test_every_column_renders_a_non_null_cell(self) -> None:
@@ -7165,9 +7181,8 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
                 # Find the column-widths the same way ``human()`` did
                 # so we can extract cell content per column rather
                 # than rely on a substring match against the rendered
-                # blob. Using ``summary``'s first row values directly
-                # is sufficient because the renderer allocates
-                # widths from the headers + the row values.
+                # blob. Widths are allocated from the display header
+                # labels (aliases), matching the renderer's header row.
                 if not isinstance(summary, list) or not summary:
                     continue
                 first_summary = summary[0]
@@ -7175,7 +7190,7 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
                     continue
                 first_row_strings = self._row_strings(first_summary, columns)
                 widths = _column_widths(
-                    headers=list(columns),
+                    headers=_display_headers(columns),
                     rows=[first_row_strings],
                     budget=120,
                 )
@@ -7379,6 +7394,50 @@ class TestDisplayHeaderAliases(unittest.TestCase):
                                 f"token in columns {columns!r}"
                             ),
                         )
+
+
+class TestHumanDisplayHeaderRendering(unittest.TestCase):
+    """human() aliases header labels while projecting rows via raw tokens."""
+
+    def test_header_shows_alias_and_cells_resolve_raw_tokens(self) -> None:
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData.PlayCount": 7, "ProductionYear": 2024}],
+                columns=["UserData.PlayCount", "ProductionYear"],
+            )
+        lines = rendered.splitlines()
+        self.assertIn("PlayCount", lines[0])
+        self.assertIn("Year", lines[0])
+        self.assertNotIn("UserData.PlayCount", lines[0])
+        self.assertNotIn("ProductionYear", lines[0])
+        self.assertIn("7", lines[2])
+        self.assertIn("2024", lines[2])
+
+    def test_nested_dot_path_resolves_with_aliased_header(self) -> None:
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData": {"PlaybackPositionTicks": 12345}}],
+                columns=["UserData.PlaybackPositionTicks"],
+            )
+        lines = rendered.splitlines()
+        self.assertIn("Position", lines[0])
+        self.assertIn("12345", lines[2])
+
+    def test_aliased_header_shrinks_width_without_truncating_cell(self) -> None:
+        cell = "2024-01-01T00:00"
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData.LastPlayedDate": cell}],
+                columns=["UserData.LastPlayedDate"],
+                max_width=120,
+            )
+        lines = rendered.splitlines()
+        self.assertIn("LastPlayed", lines[0])
+        self.assertNotIn("…", rendered)
+        self.assertEqual(lines[2].strip(), cell)
+        raw_header_width = len("UserData.LastPlayedDate")
+        self.assertLess(len(lines[0]), raw_header_width)
+        self.assertLess(len(lines[2]), raw_header_width)
 
 
 # Backfill the rationale comment on ``TestDotPathTraversal`` so the

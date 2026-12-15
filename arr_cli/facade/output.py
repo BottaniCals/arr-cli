@@ -436,6 +436,7 @@ def human(
                 if len(items) > limit
                 else ""
             )
+        display_columns = _display_headers(resolved_columns)
 
         # Project every item into a row of strings. Mixed payloads
         # (list of dicts AND list of lists) are tolerated by
@@ -461,10 +462,10 @@ def human(
                     rows.append(_row_from_sequence(item, resolved_columns))
 
         per_column_widths = _column_widths(
-            resolved_columns, rows, budget=width
+            display_columns, rows, budget=width
         )
         lines = [
-            _format_row(resolved_columns, per_column_widths),
+            _format_row(display_columns, per_column_widths),
             _format_row(
                 ["-" * width_indicator for width_indicator in per_column_widths],
                 per_column_widths,
