@@ -29,6 +29,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import unittest
 from collections.abc import Mapping, Sequence
@@ -50,7 +51,11 @@ from arr_cli.facade.output import (  # noqa: E402 - sys.path tweak above
     resolve_width,
     summarize,
     _column_widths,
+    _display_header,
+    _display_headers,
+    _format_row,
     _format_runtime_minutes,
+    _HEADER_ALIASES,
     _safe_get,
     _SUMMARY_RENDERERS,
     _truncate,
@@ -952,13 +957,25 @@ class TestEmitHumanSummarizeRoute(unittest.TestCase):
             ),
         )
         self.assertIn(
+            "Year",
+            out.splitlines()[0],
+            msg=(
+                f"jellyfin --human search header {out.splitlines()[0]!r} "
+                "missing the 'Year' column"
+            ),
+        )
+        self.assertNotIn(
             "ProductionYear",
             out.splitlines()[0],
             msg=(
                 f"jellyfin --human search header {out.splitlines()[0]!r} "
-                "missing the 'ProductionYear' column"
+                "still shows the raw 'ProductionYear' token"
             ),
         )
+        summary = summarize("jellyfin", "search", payload)
+        self.assertIsInstance(summary, list)
+        self.assertTrue(summary)
+        self.assertIn("ProductionYear", summary[0])
         # The envelope collapse markers must NOT appear -- if
         # either leaks into the rendered output, the envelope is
         # being routed through ``_render_object()`` instead of the
@@ -7139,6 +7156,10 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
     block must be a substring of (or equal to) a top-level key OR a
     dot-joined nested-dict key in the summary shape — so future drift
     trips the test (REQ-18 AC2, AC7, AC8).
+
+    Column widths are allocated from the display header labels
+    (via ``_display_headers``) to mirror the renderer's aliased
+    header row.
     """
 
     def test_every_column_renders_a_non_null_cell(self) -> None:
@@ -7162,9 +7183,8 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
                 # Find the column-widths the same way ``human()`` did
                 # so we can extract cell content per column rather
                 # than rely on a substring match against the rendered
-                # blob. Using ``summary``'s first row values directly
-                # is sufficient because the renderer allocates
-                # widths from the headers + the row values.
+                # blob. Widths are allocated from the display header
+                # labels (aliases), matching the renderer's header row.
                 if not isinstance(summary, list) or not summary:
                     continue
                 first_summary = summary[0]
@@ -7172,7 +7192,7 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
                     continue
                 first_row_strings = self._row_strings(first_summary, columns)
                 widths = _column_widths(
-                    headers=list(columns),
+                    headers=_display_headers(columns),
                     rows=[first_row_strings],
                     budget=120,
                 )
@@ -7289,6 +7309,430 @@ class TestHumanRendersNonNullRowsForSizeToSummary(unittest.TestCase):
         if isinstance(current, (int, float, str)):
             return str(current)
         return None
+
+
+class TestDisplayHeaderAliases(unittest.TestCase):
+    """Display aliases shorten --human headers without changing JSON."""
+
+    EXPECTED_ALIASES = {
+        "UserData.PlayCount": "PlayCount",
+        "UserData.LastPlayedDate": "LastPlayed",
+        "UserData.PlaybackPositionTicks": "Position",
+        "ProductionYear": "Year",
+    }
+
+    def test_alias_table_is_the_four_curated_entries(self) -> None:
+        self.assertEqual(_HEADER_ALIASES, self.EXPECTED_ALIASES)
+
+    def test_display_header_passthrough_for_unknown_tokens(self) -> None:
+        for token in (
+            "Name",
+            "collection.title",
+            "series.title",
+            "episode.title",
+        ):
+            with self.subTest(token=token):
+                self.assertEqual(_display_header(token), token)
+                self.assertEqual(_display_headers([token]), [token])
+
+    def test_alias_values_are_safe_labels(self) -> None:
+        for token, alias in _HEADER_ALIASES.items():
+            with self.subTest(token=token):
+                self.assertTrue(alias)
+                self.assertNotIn("…", alias)
+                self.assertLessEqual(len(alias), len(token))
+        self.assertEqual(
+            len(set(_HEADER_ALIASES.values())),
+            len(_HEADER_ALIASES),
+            msg=f"duplicate alias labels in {_HEADER_ALIASES!r}",
+        )
+
+    def test_display_headers_returns_a_new_list(self) -> None:
+        columns = ["Name", "ProductionYear"]
+        headers = _display_headers(columns)
+        self.assertEqual(headers, ["Name", "Year"])
+        self.assertIsNot(headers, columns)
+        self.assertEqual(columns, ["Name", "ProductionYear"])
+
+    def test_alias_keys_all_appear_in_registered_columns(self) -> None:
+        seen: set[str] = set()
+        for svc, cmd in _SUMMARY_RENDERERS.keys():
+            seen.update(_columns_for(svc, cmd))
+        for token in _HEADER_ALIASES:
+            self.assertIn(
+                token,
+                seen,
+                msg=(
+                    f"alias key {token!r} does not appear in any "
+                    "registered column set"
+                ),
+            )
+
+    def test_every_registered_column_set_has_safe_unique_labels(self) -> None:
+        for svc, cmd in _SUMMARY_RENDERERS.keys():
+            with self.subTest(svc=svc, cmd=cmd):
+                columns = _columns_for(svc, cmd)
+                labels = _display_headers(columns)
+                self.assertEqual(len(labels), len(columns))
+                for label in labels:
+                    self.assertTrue(label)
+                    self.assertNotIn("…", label)
+                self.assertEqual(
+                    len(set(labels)),
+                    len(labels),
+                    msg=(
+                        f"({svc}, {cmd}): duplicate display labels "
+                        f"{labels!r} for columns {columns!r}"
+                    ),
+                )
+                for column, label in zip(columns, labels):
+                    if column != label:
+                        self.assertNotIn(
+                            label,
+                            columns,
+                            msg=(
+                                f"({svc}, {cmd}): alias {label!r} for "
+                                f"{column!r} collides with a verbatim "
+                                f"token in columns {columns!r}"
+                            ),
+                        )
+
+
+class TestHumanDisplayHeaderRendering(unittest.TestCase):
+    """human() aliases header labels while projecting rows via raw tokens."""
+
+    def test_header_shows_alias_and_cells_resolve_raw_tokens(self) -> None:
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData.PlayCount": 7, "ProductionYear": 2024}],
+                columns=["UserData.PlayCount", "ProductionYear"],
+            )
+        lines = rendered.splitlines()
+        self.assertIn("PlayCount", lines[0])
+        self.assertIn("Year", lines[0])
+        self.assertNotIn("UserData.PlayCount", lines[0])
+        self.assertNotIn("ProductionYear", lines[0])
+        self.assertIn("7", lines[2])
+        self.assertIn("2024", lines[2])
+
+    def test_nested_dot_path_resolves_with_aliased_header(self) -> None:
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData": {"PlaybackPositionTicks": 12345}}],
+                columns=["UserData.PlaybackPositionTicks"],
+            )
+        lines = rendered.splitlines()
+        self.assertIn("Position", lines[0])
+        self.assertIn("12345", lines[2])
+
+    def test_aliased_header_shrinks_width_without_truncating_cell(self) -> None:
+        cell = "2024-01-01T00:00"
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(
+                [{"UserData.LastPlayedDate": cell}],
+                columns=["UserData.LastPlayedDate"],
+                max_width=120,
+            )
+        lines = rendered.splitlines()
+        self.assertIn("LastPlayed", lines[0])
+        self.assertNotIn("…", rendered)
+        self.assertEqual(lines[2].strip(), cell)
+        raw_header_width = len("UserData.LastPlayedDate")
+        self.assertLess(len(lines[0]), raw_header_width)
+        self.assertLess(len(lines[2]), raw_header_width)
+
+
+class TestJellyfinPlaybackTables120Columns(unittest.TestCase):
+    """jellyfin recent/latest/resume --human headers fit 120 columns."""
+
+    COMMANDS: dict[str, tuple[str, ...]] = {
+        "recent": ("PlayCount", "LastPlayed", "Year"),
+        "latest": ("PlayCount", "Year"),
+        "resume": ("Position", "PlayCount", "Year"),
+    }
+
+    LONG_NAME = (
+        "A Very Long Movie Title That Exceeds The Per Column Budget By Far"
+    )
+    LONG_SERIES = (
+        "A Very Long Series Name That Exceeds The Per Column Budget"
+    )
+    LONG_GENRES = [
+        "Action",
+        "Adventure",
+        "Animation",
+        "Biography",
+        "Comedy",
+        "Crime",
+        "Documentary",
+    ]
+
+    @staticmethod
+    def _render(command: str, payload: Any) -> str:
+        summary = _SUMMARY_RENDERERS[("jellyfin", command)](payload)
+        columns = _columns_for("jellyfin", command)
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            return human(summary, columns=columns, max_width=120)
+
+    @staticmethod
+    def _header_cells(header_line: str) -> list[str]:
+        return re.split(r"\s{2,}", header_line.strip())
+
+    def _assert_table_fits(
+        self,
+        command: str,
+        rendered: str,
+        expected_labels: tuple[str, ...],
+    ) -> None:
+        lines = rendered.splitlines()
+        header = lines[0]
+        self.assertNotIn("…", header)
+        for label in expected_labels:
+            self.assertIn(label, header)
+        cells = self._header_cells(header)
+        self.assertEqual(
+            len(cells),
+            len(_columns_for("jellyfin", command)),
+            msg=f"{command}: header cells {cells!r} do not match columns",
+        )
+        self.assertEqual(
+            len(cells),
+            len(set(cells)),
+            msg=f"{command}: duplicate header cells {cells!r}",
+        )
+        for line in lines:
+            self.assertLessEqual(
+                len(line),
+                120,
+                msg=f"{command}: line exceeds 120 chars: {line!r}",
+            )
+
+    def test_synthetic_tables_fit_120_columns(self) -> None:
+        for command, expected_labels in self.COMMANDS.items():
+            with self.subTest(command=command):
+                rendered = self._render(
+                    command, _synthetic_payload("jellyfin", command)
+                )
+                self._assert_table_fits(command, rendered, expected_labels)
+
+    def _long_payload(self, command: str) -> Any:
+        if command == "recent":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Movie",
+                    "ProductionYear": 2024,
+                    "SeriesName": self.LONG_SERIES,
+                    "UserData": {
+                        "Played": True,
+                        "PlayCount": 3,
+                        "LastPlayedDate": "2024-01-01T00:00:00Z",
+                        "PlayedPercentage": 50,
+                    },
+                }
+            ]
+        if command == "latest":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Movie",
+                    "ProductionYear": 2025,
+                    "SeriesName": self.LONG_SERIES,
+                    "UserData": {"Played": True, "PlayCount": 2},
+                    "RunTimeTicks": 63_000_000_000,
+                    "PremiereDate": "2024-12-01T00:00:00Z",
+                    "Genres": self.LONG_GENRES,
+                }
+            ]
+        if command == "resume":
+            return [
+                {
+                    "Name": self.LONG_NAME,
+                    "Type": "Episode",
+                    "ProductionYear": 2020,
+                    "SeriesName": self.LONG_SERIES,
+                    "RunTimeTicks": 42_000_000_000,
+                    "UserData": {
+                        "PlaybackPositionTicks": 12345,
+                        "PlayCount": 2,
+                        "PlayedPercentage": 25,
+                    },
+                }
+            ]
+        raise AssertionError(f"unexpected command {command!r}")
+
+    def test_long_value_tables_fit_120_columns(self) -> None:
+        for command, expected_labels in self.COMMANDS.items():
+            with self.subTest(command=command):
+                rendered = self._render(command, self._long_payload(command))
+                self._assert_table_fits(command, rendered, expected_labels)
+                data_blob = "\n".join(rendered.splitlines()[2:])
+                self.assertIn(
+                    "…",
+                    data_blob,
+                    msg=(
+                        f"{command}: long values were not truncated; "
+                        "the variant did not reach the per-column width"
+                    ),
+                )
+
+
+class TestJsonSummaryContract(unittest.TestCase):
+    """Display aliases never change JSON summary keys or values."""
+
+    EXPECTED_COMMAND_KEYS: dict[str, tuple[str, ...]] = {
+        "recent": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "Played",
+            "UserData.PlayCount",
+            "UserData.LastPlayedDate",
+            "PercentPlayed",
+        ),
+        "latest": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "Played",
+            "UserData.PlayCount",
+            "RunTimeTicks",
+            "PremiereDate",
+            "Genres",
+        ),
+        "resume": (
+            "Name",
+            "Type",
+            "ProductionYear",
+            "SeriesName",
+            "UserData.PlaybackPositionTicks",
+            "UserData.PlayCount",
+            "PercentPlayed",
+            "RunTimeTicks",
+        ),
+    }
+
+    def test_summary_keys_are_unchanged(self) -> None:
+        for command, expected_keys in self.EXPECTED_COMMAND_KEYS.items():
+            with self.subTest(command=command):
+                summary = _SUMMARY_RENDERERS[("jellyfin", command)](
+                    _synthetic_payload("jellyfin", command)
+                )
+                self.assertIsInstance(summary, list)
+                self.assertTrue(summary)
+                self.assertEqual(tuple(summary[0].keys()), expected_keys)
+
+    def test_dot_path_keys_present_on_every_row(self) -> None:
+        expected_by_command: dict[str, set[str]] = {
+            "recent": {
+                "UserData.PlayCount",
+                "UserData.LastPlayedDate",
+            },
+            "latest": {"UserData.PlayCount"},
+            "resume": {
+                "UserData.PlaybackPositionTicks",
+                "UserData.PlayCount",
+            },
+        }
+        for command, keys in expected_by_command.items():
+            with self.subTest(command=command):
+                summary = summarize(
+                    "jellyfin",
+                    command,
+                    _synthetic_payload("jellyfin", command),
+                )
+                self.assertIsInstance(summary, list)
+                self.assertTrue(summary)
+                for row in summary:
+                    for key in keys:
+                        self.assertIn(key, row)
+
+    def test_emit_non_human_matches_summarize_json_shape(self) -> None:
+        for command in self.EXPECTED_COMMAND_KEYS:
+            with self.subTest(command=command):
+                payload = _synthetic_payload("jellyfin", command)
+                expected = (
+                    json.dumps(
+                        summarize("jellyfin", command, payload),
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                out = _capture_stdout(
+                    emit,
+                    payload,
+                    human_mode=False,
+                    service="jellyfin",
+                    command=command,
+                )
+                self.assertEqual(out, expected)
+
+    def test_human_verbose_aliases_headers_but_keeps_verbatim_data(
+        self,
+    ) -> None:
+        payload = [
+            {
+                "ProductionYear": 1999,
+                "UserData": {"PlayCount": 5},
+            }
+        ]
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            out = _capture_stdout(
+                emit,
+                payload,
+                human_mode=True,
+                verbose_mode=True,
+                service="jellyfin",
+                command="recent",
+                columns=["ProductionYear", "UserData.PlayCount"],
+            )
+        lines = out.splitlines()
+        self.assertIn("Year", lines[0])
+        self.assertIn("PlayCount", lines[0])
+        self.assertNotIn("ProductionYear", lines[0])
+        self.assertNotIn("UserData.PlayCount", lines[0])
+        self.assertIn("1999", lines[2])
+        self.assertIn("5", lines[2])
+
+
+class TestNonAliasedTablesUnaffected(unittest.TestCase):
+    """Non-aliased header tokens and column widths are unchanged."""
+
+    def test_radarr_and_sonarr_dot_tokens_render_verbatim(self) -> None:
+        columns = ["collection.title", "series.title", "episode.title"]
+        row = ["Collection", "Series", "Episode"]
+        payload = [
+            {
+                "collection": {"title": "Collection"},
+                "series": {"title": "Series"},
+                "episode": {"title": "Episode"},
+            }
+        ]
+        with patch.dict(os.environ, {"COLUMNS": "120"}):
+            rendered = human(payload, columns=columns)
+        self.assertEqual(_display_headers(columns), columns)
+        widths = _column_widths(columns, [row], budget=120)
+        header = rendered.splitlines()[0]
+        self.assertEqual(header, _format_row(columns, widths))
+        for token in columns:
+            self.assertIn(token, header)
+
+    def test_display_headers_never_allocate_wider_columns(self) -> None:
+        sample_rows = (
+            ["x"],
+            ["2024-01-01T00:00:00Z"],
+            ["a" * 200],
+        )
+        for token in _HEADER_ALIASES:
+            for cells in sample_rows:
+                with self.subTest(token=token, cell=cells):
+                    raw = _column_widths([token], [cells], budget=120)
+                    display = _column_widths(
+                        _display_headers([token]), [cells], budget=120
+                    )
+                    self.assertLessEqual(display[0], raw[0])
 
 
 # Backfill the rationale comment on ``TestDotPathTraversal`` so the

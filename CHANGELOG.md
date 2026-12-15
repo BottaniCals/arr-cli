@@ -18,6 +18,17 @@ within the pre-1.0 contract documented in `README.md`.
   `Played: false` and `UserData.PlayCount: 0`. The `--human` tables for
   both commands gain the matching columns. `jellyfin resume` is unchanged.
 
+### Changed
+
+- The `--human` tables for `jellyfin recent`, `latest`, `resume`, and
+  `favorites` now use short display labels for long dot-path summary
+  keys (`UserData.PlayCount` → `PlayCount`,
+  `UserData.LastPlayedDate` → `LastPlayed`,
+  `UserData.PlaybackPositionTicks` → `Position`, and
+  `ProductionYear` → `Year`), so header rows fit the documented
+  120-column budget without ellipses. The JSON summary keys are
+  unchanged; headers are display-only.
+
 ## [0.1.1] - 2026-10-27
 
 ### Added

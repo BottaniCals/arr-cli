@@ -139,6 +139,12 @@ All commands are HTTP `GET`. Search terms, ids, dates, and tmdb ids are
 percent-encoded by the facade; the tables below show the canonical path
 shape (decoded).
 
+`--human` tables use short display labels for long summary keys
+(`UserData.PlayCount` → `PlayCount`, `UserData.LastPlayedDate` →
+`LastPlayed`, `UserData.PlaybackPositionTicks` → `Position`,
+`ProductionYear` → `Year`) so header rows fit the 120-column budget.
+The JSON summary keys remain unchanged; header labels are display-only.
+
 ### 4.1 Jellyfin (`jellyfin` — 8 commands)
 
 | Command                   | HTTP | Path                                                                                       | Notes                                                                                                                                                                                                                                                                                                           |
@@ -287,6 +293,13 @@ pytest tests/integration/ --run-integration
 # or, with the Makefile:
 make integration-test
 ```
+
+The opt-in integration suite includes a live `--human` header check for
+`jellyfin recent`, `latest`, and `resume`: with `COLUMNS=120` it asserts
+each header row has no `…` and every rendered line is at most 120
+characters, and that the non-human JSON summary keeps its dot-path keys.
+It uses the same opt-in invocation and `ARR_LIVE_*` exports above and is
+not part of `make ci`.
 
 Universal flags (every CLI):
 

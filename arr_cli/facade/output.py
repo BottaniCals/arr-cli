@@ -192,6 +192,26 @@ def _truncate_overview(value: Any, *, max_chars: int = 80) -> str | None:
     return value[: max_chars - 1] + "…"
 
 
+# JSON summary keys are the published contract; these aliases only
+# shorten --human header labels and never change data projection.
+_HEADER_ALIASES: dict[str, str] = {
+    "UserData.PlayCount": "PlayCount",
+    "UserData.LastPlayedDate": "LastPlayed",
+    "UserData.PlaybackPositionTicks": "Position",
+    "ProductionYear": "Year",
+}
+
+
+def _display_header(token: str) -> str:
+    """Return the display label for a column token."""
+    return _HEADER_ALIASES.get(token, token)
+
+
+def _display_headers(columns: Sequence[str]) -> list[str]:
+    """Return the display header labels for ``columns`` in order."""
+    return [_display_header(column) for column in columns]
+
+
 def _column_widths(
     headers: Sequence[str],
     rows: Sequence[Sequence[str]],
@@ -416,6 +436,7 @@ def human(
                 if len(items) > limit
                 else ""
             )
+        display_columns = _display_headers(resolved_columns)
 
         # Project every item into a row of strings. Mixed payloads
         # (list of dicts AND list of lists) are tolerated by
@@ -441,10 +462,10 @@ def human(
                     rows.append(_row_from_sequence(item, resolved_columns))
 
         per_column_widths = _column_widths(
-            resolved_columns, rows, budget=width
+            display_columns, rows, budget=width
         )
         lines = [
-            _format_row(resolved_columns, per_column_widths),
+            _format_row(display_columns, per_column_widths),
             _format_row(
                 ["-" * width_indicator for width_indicator in per_column_widths],
                 per_column_widths,
